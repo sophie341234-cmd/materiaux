@@ -162,44 +162,90 @@ function explain(q){
   }
   return found.join(", ");
 }
-const STORE="materiauxL3_v2";
+const STORE="materiauxL3_v3";
 let saved={};try{saved=JSON.parse(localStorage.getItem(STORE)||"{}")}catch(e){}
-let state={tab:"all",list:[],pos:0,sessionAnswers:{},errors:[...(saved.errors||[])],score:saved.score||0,attempted:saved.attempted||0,themeFilter:"all",shuffle:true,examTimer:false,deadline:null,examMode:false,sessionScore:0};
+let state={
+  tab:saved.tab||"all",
+  errors:[...(saved.errors||[])],
+  score:saved.score||0,
+  attempted:saved.attempted||0,
+  themeFilter:saved.themeFilter||"all",
+  shuffle:saved.shuffle!==undefined?saved.shuffle:true,
+  examTimer:false,
+  deadline:null,
+  sessions:saved.sessions||{}
+};
 const app=document.getElementById("app");
-function persist(){try{localStorage.setItem(STORE,JSON.stringify({errors:state.errors,score:state.score,attempted:state.attempted,theme:document.documentElement.dataset.theme||"light"}))}catch(e){}}
+function persist(){
+  try{
+    localStorage.setItem(STORE,JSON.stringify({
+      tab:state.tab,
+      errors:state.errors,
+      score:state.score,
+      attempted:state.attempted,
+      themeFilter:state.themeFilter,
+      shuffle:state.shuffle,
+      sessions:state.sessions,
+      theme:document.documentElement.dataset.theme||"light"
+    }));
+  }catch(e){}
+}
 function shuffle(a){let b=[...a];for(let i=b.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]]}return b}
 function optionsFor(q){return shuffle([q.correct,...q.wrong]).map(text=>({text,ok:text===q.correct}))}
-function startList(list,mode=false){state.list=list.map(q=>({...q,opts:optionsFor(q)}));state.pos=0;state.examMode=mode;state.sessionScore=0;state.sessionAnswers={};render()}
-function getList(){
-  if(state.tab==="errors")return questions.filter(q=>state.errors.includes(q.id));
-  if(state.tab==="theme"&&state.themeFilter!=="all"){
-    if(state.themeFilter==="traps")return questions.filter(q=>[19,21,26,29,47,51,72,75,81,87,99,108,118,125].includes(q.id));
-    if(state.themeFilter==="process")return questions.filter(q=>q.theme===5&&q.id>=121);
-    return questions.filter(q=>q.theme===Number(state.themeFilter));
-  }
-  return questions;
-}
-function setTab(tab){
-  state.tab=tab;
-  document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
-  if(tab==="sheets"){render();return}
-  let list=tab==="exam"?examSet():getList();
-  if(tab==="exam"){state.deadline=null;state.examTimer=false;state.examMode=true}else state.examMode=false;
-  startList(state.shuffle?shuffle(list):list,tab==="exam");
-}
 function examSet(){
   let groups=[1,2,3,4,5].map(t=>shuffle(questions.filter(q=>q.theme===t)));
   let chosen=[];let quota=[4,4,5,3,4];
   groups.forEach((g,i)=>chosen.push(...g.slice(0,quota[i])));
   return shuffle(chosen).slice(0,20);
 }
+function getList(tab){
+  if(tab==="exam")return examSet();
+  if(tab==="errors")return questions.filter(q=>state.errors.includes(q.id));
+  if(tab==="theme"&&state.themeFilter!=="all"){
+    if(state.themeFilter==="traps")return questions.filter(q=>[19,21,26,29,47,51,72,75,81,87,99,108,118,125].includes(q.id));
+    if(state.themeFilter==="process")return questions.filter(q=>q.theme===5&&q.id>=121);
+    return questions.filter(q=>q.theme===Number(state.themeFilter));
+  }
+  return questions;
+}
+function buildSession(tab){
+  const raw=getList(tab);
+  const ordered=(tab==="exam"||!state.shuffle)?raw:shuffle(raw);
+  const opts={};
+  ordered.forEach(q=>{opts[q.id]=optionsFor(q)});
+  return {ids:ordered.map(q=>q.id),opts,pos:0,answers:{},sessionScore:0,themeFilter:state.themeFilter};
+}
+function ensureSession(tab){
+  if(tab==="sheets")return null;
+  let s=state.sessions[tab];
+  if(tab==="errors"&&(!s||s.pos===0||s.pos>=s.ids.length)){
+    s=buildSession("errors");
+    state.sessions.errors=s;
+    persist();
+  }else if(!s||!Array.isArray(s.ids)){
+    s=buildSession(tab);
+    state.sessions[tab]=s;
+    persist();
+  }
+  return s;
+}
+function setTab(tab){
+  state.tab=tab;
+  document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
+  if(tab!=="exam"){state.deadline=null;state.examTimer=false}
+  if(tab!=="sheets")ensureSession(tab);
+  persist();
+  render();
+}
 function header(title,desc){
   return `<div class="hero"><div><h2>${title}</h2><p>${desc}</p></div><div class="stats"><div class="stat"><strong>${state.score}</strong><span>Points cumulés</span></div><div class="stat"><strong>${state.attempted}</strong><span>Réponses données</span></div><div class="stat"><strong>${state.errors.length}</strong><span>Erreurs à revoir</span></div></div></div>`;
 }
 function render(){
   if(state.tab==="sheets"){renderSheets();return}
+  const sess=ensureSession(state.tab);
+  if(state.tab==="theme"&&sess.themeFilter)state.themeFilter=sess.themeFilter;
   let title=state.tab==="exam"?"Examen blanc":state.tab==="theme"?"Révision par thème":state.tab==="errors"?"Revoir mes erreurs":"QCM complet";
-  let desc=state.tab==="exam"?"20 questions équilibrées · +2 bonne réponse, −1 mauvaise, 0 passée.":"Répondez, lisez la correction puis passez à la question suivante.";
+  let desc=state.tab==="exam"?"20 questions équilibrées · +2 bonne réponse, −1 mauvaise, 0 passée.":"Votre progression et votre score sont sauvegardés automatiquement.";
   let html=header(title,desc);
   html+=`<div class="toolbar">`;
   if(state.tab==="theme"){
@@ -208,45 +254,48 @@ function render(){
   html+=`<label><input id="shuffleCheck" type="checkbox" ${state.shuffle?"checked":""}> Ordre mélangé</label><button class="btn" id="restartBtn">Recommencer cette série</button>`;
   if(state.tab==="exam")html+=`<label><input id="timerCheck" type="checkbox" ${state.examTimer?"checked":""}> Chronomètre 30 min</label><span class="timer" id="timer">30:00</span>`;
   html+=`</div>`;
-  const q=(state.list.length&&state.pos<state.list.length)?state.list[state.pos]:null;
-  if(state.list.length){
-    let done=state.pos;
-    html+=`<div class="progress"><span style="width:${Math.min(100,done/state.list.length*100)}%"></span></div><div class="muted note">Question ${Math.min(state.pos+1,state.list.length)} / ${state.list.length} · Score série : <strong>${state.sessionScore}</strong> · Barème : +2 / −1 / 0</div>`;
+  const q=(sess.ids.length&&sess.pos<sess.ids.length)?questions.find(x=>x.id===sess.ids[sess.pos]):null;
+  const opts=q?(sess.opts[q.id]||optionsFor(q)):[];
+  if(sess.ids.length){
+    let done=sess.pos;
+    html+=`<div class="progress"><span style="width:${Math.min(100,done/sess.ids.length*100)}%"></span></div><div class="muted note">Question ${Math.min(sess.pos+1,sess.ids.length)} / ${sess.ids.length} · Score série : <strong>${sess.sessionScore}</strong> · Barème : +2 / −1 / 0</div>`;
     if(!q){
-      html+=`<div class="card empty"><h2>Série terminée !</h2><p>Score de la série : <strong>${state.sessionScore}</strong> points.</p><button class="btn primary" id="restartEnd">Recommencer</button></div>`;
+      html+=`<div class="card empty"><h2>Série terminée !</h2><p>Score de la série : <strong>${sess.sessionScore}</strong> points.</p><button class="btn primary" id="restartEnd">Recommencer</button></div>`;
     }else{
-      let ans=state.sessionAnswers[q.id];
-      html+=`<article class="card"><div class="qmeta"><span class="badge">${themes[q.theme-1].toUpperCase()}</span><span>ANNALE ${q.year} · Q${q.id}</span></div><h2 class="qtitle">${q.q}</h2>${visual(q.id)}<div class="choices">${q.opts.map((o,i)=>`<button class="choice ${ans?(o.ok?"correct":(ans.chosen===o.text?"wrong":"")):""}" data-choice="${i}" ${ans?"disabled":""}><span class="letter">${String.fromCharCode(65+i)}</span><span>${o.text}</span></button>`).join("")}</div>`;
+      let ans=sess.answers[q.id];
+      html+=`<article class="card"><div class="qmeta"><span class="badge">${themes[q.theme-1].toUpperCase()}</span><span>ANNALE ${q.year} · Q${q.id}</span></div><h2 class="qtitle">${q.q}</h2>${visual(q.id)}<div class="choices">${opts.map((o,i)=>`<button class="choice ${ans?(o.ok?"correct":(ans.chosen===o.text?"wrong":"")):""}" data-choice="${i}" ${ans?"disabled":""}><span class="letter">${String.fromCharCode(65+i)}</span><span>${o.text}</span></button>`).join("")}</div>`;
       if(ans){
-        const sig = explain(q);
+        const sig=explain(q);
         html+=`<div class="feedback"><h3>Correction détaillée</h3><p class="result">${ans.pass?"Question passée : 0 point.":ans.correct?"Bonne réponse : +2 points.":"Réponse incorrecte : −1 point."} La bonne réponse est : <strong>${q.correct}</strong>.</p><p>${q.why}</p>${sig?`<p><strong>Sigles et symboles :</strong> ${sig}.</p>`:""}</div>`;
       }
-      html+=`<div class="qfoot"><button class="btn" id="skipBtn" ${ans?"disabled":""}>Passer (0 pt)</button><span class="muted note">${ans?"Réponse enregistrée":"Choisissez une proposition"}</span><button class="btn primary" id="nextBtn" ${ans?"":"disabled"}>${state.pos===state.list.length-1?"Terminer":"Question suivante →"}</button></div></article>`;
+      html+=`<div class="qfoot"><button class="btn" id="skipBtn" ${ans?"disabled":""}>Passer (0 pt)</button><span class="muted note">${ans?"Réponse enregistrée":"Choisissez une proposition"}</span><button class="btn primary" id="nextBtn" ${ans?"":"disabled"}>${sess.pos===sess.ids.length-1?"Terminer":"Question suivante →"}</button></div></article>`;
     }
   }else{
     html+=`<div class="card empty"><h2>Aucune question à afficher</h2><p>Vous n’avez aucune erreur en attente dans cette catégorie.</p><button class="btn primary" id="goAll">Aller au QCM complet</button></div>`;
   }
   app.innerHTML=html;
   const ts=document.getElementById("themeSelect");
-  if(ts){ts.value=state.themeFilter;ts.onchange=()=>{state.themeFilter=ts.value;const l=getList();startList(state.shuffle?shuffle(l):l,false)}}
-  document.getElementById("shuffleCheck").onchange=e=>{state.shuffle=e.target.checked;startList(state.shuffle?shuffle(getList()):getList(),state.examMode)};
-  document.getElementById("restartBtn").onclick=()=>{if(state.tab==="exam")startList(examSet(),true);else startList(state.shuffle?shuffle(getList()):getList(),false)};
+  if(ts){ts.value=state.themeFilter;ts.onchange=()=>{state.themeFilter=ts.value;state.sessions.theme=buildSession("theme");persist();render()}}
+  document.getElementById("shuffleCheck").onchange=e=>{state.shuffle=e.target.checked;state.sessions[state.tab]=buildSession(state.tab);persist();render()};
+  document.getElementById("restartBtn").onclick=()=>{state.sessions[state.tab]=buildSession(state.tab);persist();render()};
   const tc=document.getElementById("timerCheck");
   if(tc)tc.onchange=e=>{state.examTimer=e.target.checked;state.deadline=e.target.checked?Date.now()+1800000:null;render();if(state.examTimer)tickTimer()};
   if(q){
-    document.querySelectorAll("[data-choice]").forEach(b=>b.onclick=()=>answer(q.id,q.opts[Number(b.dataset.choice)].text,false));
+    document.querySelectorAll("[data-choice]").forEach(b=>b.onclick=()=>answer(q.id,opts[Number(b.dataset.choice)].text,false));
     const sk=document.getElementById("skipBtn");if(sk)sk.onclick=()=>answer(q.id,null,true);
-    const nx=document.getElementById("nextBtn");if(nx)nx.onclick=()=>{state.pos++;render()};
+    const nx=document.getElementById("nextBtn");if(nx)nx.onclick=()=>{sess.pos++;persist();render()};
   }
-  const re=document.getElementById("restartEnd");if(re)re.onclick=()=>{if(state.tab==="exam")startList(examSet(),true);else startList(state.shuffle?shuffle(getList()):getList(),false)};
+  const re=document.getElementById("restartEnd");if(re)re.onclick=()=>{state.sessions[state.tab]=buildSession(state.tab);persist();render()};
   const ga=document.getElementById("goAll");if(ga)ga.onclick=()=>setTab("all");
 }
 function answer(id,chosen,pass){
+  const sess=state.sessions[state.tab];
   const q=questions.find(x=>x.id===id);
   const correct=!pass&&chosen===q.correct;
   const points=pass?0:(correct?2:-1);
-  state.sessionAnswers[id]={chosen,correct,pass};
-  state.score+=points;state.sessionScore+=points;state.attempted++;
+  sess.answers[id]={chosen,correct,pass};
+  sess.sessionScore+=points;
+  state.score+=points;state.attempted++;
   if(!correct&&!pass&&!state.errors.includes(id))state.errors.push(id);
   if(correct)state.errors=state.errors.filter(x=>x!==id);
   persist();render();
@@ -270,20 +319,20 @@ function renderSheets(){
   app.innerHTML=header("Fiches & Topos","Synthèses express des définitions, essais, structures, propriétés et procédés.")+`<div class="sheet-grid">
 <section class="card sheet"><h3>Grandeurs mécaniques</h3><table><tr><th>Symbole</th><th>Définition</th></tr><tr><td>E</td><td>Module d’Young : rigidité élastique (Pa).</td></tr><tr><td>σe</td><td>Limite d’élasticité : début de plasticité (Pa).</td></tr><tr><td>εr</td><td>Déformation à rupture : indicateur de ductilité.</td></tr><tr><td>K_IC</td><td>Ténacité critique en mode I : résistance à la propagation d’une fissure.</td></tr><tr><td>Gc</td><td>Énergie critique de rupture par unité de surface.</td></tr><tr><td>H</td><td>Dureté : résistance à l’indentation.</td></tr><tr><td>σD</td><td>Limite d’endurance en fatigue.</td></tr><tr><td>Tg</td><td>Température de transition vitreuse.</td></tr></table></section>
 <section class="card sheet"><h3>Essais mécaniques</h3><p><b>Traction :</b> courbe contrainte-déformation, E, contrainte maximale σm, εr (pas K_IC).</p><p><b>Dureté :</b> indentation locale ; essai non destructif.</p><p><b>Fluage / Recouvrement :</b> met en évidence la viscoélasticité dans le temps.</p><p><b>Charpy / Izod :</b> choc brutal, résilience, transition ductile-fragile.</p><p><b>Fatigue :</b> chargements cycliques sous la contrainte de rupture statique.</p></section>
-<section class="card sheet"><h3>Cristaux & défauts</h3><p><b>CFC</b> = cubique à faces centrées (74 %, 4 sites octa). <b>CC</b> = cubique centré (68 %, 6 sites octa).</p><p>Défauts 0D : lacune, substitution, interstitiel, Frenkel et Schottky. 1D : dislocation (coin $\\perp$, vis $\\parallel$). 2D : joints de grains, mâcles. 3D : précipités, porosités.</p><p>Un <b>phonon</b> est une vibration thermique, PAS un défaut cristallin.</p></section>
+<section class="card sheet"><h3>Cristaux & défauts</h3><p><b>CFC</b> = cubique à faces centrées (74 %, 4 sites octa). <b>CC</b> = cubique centré (68 %, 6 sites octa).</p><p>Défauts 0D : lacune, substitution, interstitiel, Frenkel et Schottky. 1D : dislocation (coin ⊥, vis ∥). 2D : joints de grains, mâcles. 3D : précipités, porosités.</p><p>Un <b>phonon</b> est une vibration thermique, PAS un défaut cristallin.</p></section>
 <section class="card sheet"><h3>Polymères & Tg</h3><p>Thermoplastiques : liaisons faibles interchaînes, non réticulés. Thermodurcissables : réseau covalent 3D réticulé irréversible.</p><p><b>Tg</b> = température de transition vitreuse : sous Tg = vitreux/fragile ; au-dessus = ductile/caoutchouteux.</p><p>Transparence = structure totalement amorphe.</p></section>
 <section class="card sheet"><h3>Électrique & thermique</h3><p><b>Eg</b> = bande interdite (gap), inchangée par le dopage. <b>EF</b> = niveau de Fermi (monte en type n, descend en type p).</p><p>Métaux : si T augmente, conductivité diminue. Semi-conducteurs : si T augmente, conductivité augmente.</p><p><b>Dulong–Petit :</b> capacité molaire Cm ≈ 3R ; capacité massique plus grande pour atomes légers (Al > Fe).</p></section>
-<section class="card sheet"><h3>Processus réversibles / irréversibles</h3><p><b>Réversible :</b> déformation élastique, dilatation thermique, stockage de chaleur, conduction électrique, anélasticité (retour différé).</p><p><b>Irréversible :</b> déformation plastique, rupture, fluage permanent.</p><p>Écrouissage : multiplie et bloque les dislocations $\\rightarrow$ σe et dureté augmentent, ductilité diminue.</p></section>
+<section class="card sheet"><h3>Processus réversibles / irréversibles</h3><p><b>Réversible :</b> déformation élastique, dilatation thermique, stockage de chaleur, conduction électrique, anélasticité (retour différé).</p><p><b>Irréversible :</b> déformation plastique, rupture, fluage permanent.</p><p>Écrouissage : multiplie et bloque les dislocations → σe et dureté augmentent, ductilité diminue.</p></section>
 <section class="card sheet"><h3>Règles Ashby & pentes log-log</h3><p>P = f(F)·g(G)·h(M). On élimine la variable <b>libre</b> et on maximise toujours l’IP.</p><table><tr><th>Indice</th><th>Pente</th></tr><tr><td>E^(1/3)/ρ, E=f(ρ)</td><td>3</td></tr><tr><td>E²/ρ³, E=f(ρ)</td><td>3/2</td></tr><tr><td>E²/ρ, E=f(ρ)</td><td>1/2</td></tr><tr><td>ρ³/√E, E=f(ρ)</td><td>6</td></tr><tr><td>√E/ρ², ρ=f(E)</td><td>1/4</td></tr><tr><td>√Re/ρ, Re=f(ρ)</td><td>2</td></tr><tr><td>1/(ρ Cm λ²), (ρ Cm)=f(λ)</td><td>−2</td></tr></table></section>
 <section class="card sheet"><h3>Procédés de fabrication</h3><p><b>Haut-fourneau :</b> pyrométallurgie (réduction de Fe₂O₃).</p><p><b>Laminage / Forgeage :</b> déformation plastique des métaux (pas composites thermodurcissables).</p><p><b>Frittage :</b> soudage de poudre &lt; Tf (porosité résiduelle non nulle).</p><p><b>RTM :</b> fibres en moule fermé + injection résine réactive basse pression.</p><p><b>Ciment :</b> clinker = liant hydraulique (durcit même sous l’eau) ; gypse ralentit la prise des aluminates.</p></section>
 </div>`;
 }
 document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>setTab(b.dataset.tab)));
 document.getElementById("themeBtn").onclick=()=>{let dark=document.documentElement.dataset.theme!=="dark";document.documentElement.dataset.theme=dark?"dark":"light";document.getElementById("themeBtn").textContent=dark?"☀ Mode clair":"☾ Mode sombre";persist()};
-document.getElementById("resetBtn").onclick=()=>{if(confirm("Réinitialiser le score, les réponses et les erreurs enregistrées ?")){state.sessionAnswers={};state.errors=[];state.score=0;state.attempted=0;state.sessionScore=0;persist();startList(state.shuffle?shuffle(getList()):getList(),state.examMode)}};
+document.getElementById("resetBtn").onclick=()=>{if(confirm("Réinitialiser tout le score, la progression et les erreurs enregistrées ?")){state.sessions={};state.errors=[];state.score=0;state.attempted=0;if(state.tab!=="sheets")state.sessions[state.tab]=buildSession(state.tab);persist();render()}};
 document.documentElement.dataset.theme=saved.theme||"light";
 document.getElementById("themeBtn").textContent=(saved.theme==="dark")?"☀ Mode clair":"☾ Mode sombre";
-startList(shuffle(questions));
+setTab(state.tab);
 </script>
 </body>
 </html>
